@@ -979,13 +979,13 @@ void fill_quad(uint8_t q, uint32_t c) {
 
 void render_menu(unsigned long now) {
   uint8_t phase = (now / 8) % 200;
-  uint8_t k = 40 + (phase < 100 ? phase : 200 - phase);
+  uint8_t k = 15 + (phase < 100 ? phase : 200 - phase)/2;
   uint32_t c = mode == MODE_TIMING ? ring.Color(0, k / 3, k) : ring.Color(k, k / 3, 0);
   for (uint8_t i = 0; i < NUM_PIXELS; i++)
     ring.setPixelColor(i, c);
   for (uint8_t i = 0; i < level; i++)
     ring.setPixelColor((LEVEL_START + LEVEL_DIR * i + NUM_PIXELS) % NUM_PIXELS,
-                       ring.Color(200, 200, 200));
+                       ring.Color(90,90,90));
 }
 
 void render_countdown(unsigned long now) {
