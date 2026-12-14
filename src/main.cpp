@@ -132,3 +132,141 @@ unsigned long mole_time, mole_up, next_mole, game_end;
 uint8_t remain_sec;
 uint32_t flash_color[4];
 unsigned long flash_until[4];
+
+// ===== 소리 (논블로킹 시퀀서) =====
+struct Note {
+  uint16_t f;
+  uint16_t ms;
+};
+const Note SND_SELECT[] = {{1319, 40}};
+const Note SND_COUNT[] = {{880, 120}};
+const Note SND_GO[] = {{1760, 250}};
+const Note SND_HIT[] = {{1319, 50}, {1760, 70}};
+const Note SND_GOLD[] = {{1568, 50}, {2093, 50}, {2637, 90}};
+const Note SND_MISS[] = {{196, 160}};
+const Note SND_TICK[] = {{1000, 40}};
+const Note SND_OVER[] = {{784, 150}, {659, 150}, {523, 150}, {392, 350}};
+const Note SND_BEST[] = {{523, 110}, {659, 110}, {784, 110}, {1047, 140},
+                         {0, 60},    {784, 110}, {1047, 350}};
+const Note SND_WAKE[] = {{523, 80}, {784, 120}};
+const Note SND_STOP[] = {{1568, 120}};
+const Note* snd_seq = NULL;
+uint8_t snd_len = 0, snd_idx = 0;
+unsigned long snd_last = 0, snd_wait = 0;
+#define PLAY(s) play(s, sizeof(s) / sizeof(s[0]))
+
+void play(const Note* s, uint8_t n) {
+  snd_seq = s;
+  snd_len = n;
+  snd_idx = 0;
+  snd_wait = 0;
+  snd_last = millis();
+}
+
+void sound_update() {
+  if (snd_seq == NULL)
+    return;
+  unsigned long now = millis();
+  if (now - snd_last < snd_wait)
+    return;
+  if (snd_idx >= snd_len) {
+    noTone(PIN_BUZZER);
+    snd_seq = NULL;
+    return;
+  }
+  Note n = snd_seq[snd_idx++];
+  if (n.f)
+    tone(PIN_BUZZER, n.f, n.ms > 15 ? n.ms - 10 : n.ms);
+  else
+    noTone(PIN_BUZZER);
+  snd_last = now;
+  snd_wait = n.ms;
+}
+
+void sound_stop() {
+  snd_seq = NULL;
+  noTone(PIN_BUZZER);
+}
+
+// ===== 패킷 송신 =====
+void send_packet(uint8_t cmd, const uint8_t* data, uint8_t len) {
+  Serial.write(STX);
+  Serial.write(cmd);
+  Serial.write(len);
+  if (len)
+    Serial.write(data, len);
+  Serial.write(ETX);
+}
+
+void send_ack(uint8_t cmd) {
+  send_packet(RSP_ACK, &cmd, 1);
+}
+
+void send_nak(uint8_t cmd, uint8_t err) {
+  uint8_t d[2] = {cmd, err};
+  send_packet(RSP_NAK, d, 2);
+}
+
+uint8_t info_value() {
+  if (state != ST_PLAYING)
+    return 0;
+  return mode == MODE_TIMING ? lives : remain_sec;
+}
+
+void send_status() {
+  uint8_t d[12] = {state,
+                   mode,
+                   level,
+                   (uint8_t)(score >> 8),
+                   (uint8_t)score,
+                   info_value(),
+                   game_time,
+                   power_on,
+                   (uint8_t)(bright_auto ? 0 : 1),
+                   bright_cur,
+                   (uint8_t)(fan_auto ? 0 : 1),
+                   fan_speed};
+  send_packet(RSP_STATUS, d, 12);
+}
+
+void send_sensor() {
+  int16_t t = isnan(temp_c) ? 0x7FFF : (int16_t)(temp_c * 10);
+  uint16_t h = isnan(hum) ? 0xFFFF : (uint16_t)(hum * 10);
+  uint8_t d[10] = {(uint8_t)(t >> 8),
+                   (uint8_t)t,
+                   (uint8_t)(h >> 8),
+                   (uint8_t)h,
+                   (uint8_t)(light >> 8),
+                   (uint8_t)light,
+                   (uint8_t)(dist_cm >> 8),
+                   (uint8_t)dist_cm,
+                   fan_speed,
+                   bright_cur};
+  send_packet(RSP_SENSOR, d, 10);
+}
+
+void send_hit(uint8_t result, uint8_t button) {
+  uint8_t d[4] = {result, button, (uint8_t)(score >> 8), (uint8_t)score};
+  send_packet(EVT_HIT, d, 4);
+}
+
+void send_game(uint8_t kind) {
+  uint8_t d[6] = {
+      kind, mode, level, (uint8_t)(score >> 8), (uint8_t)score, (uint8_t)(new_best ? 1 : 0)};
+  send_packet(EVT_GAME, d, 6);
+}
+
+void send_tick(uint8_t v) {
+  send_packet(EVT_TICK, &v, 1);
+}
+
+void send_menu() {
+  uint8_t d[3] = {mode, level, game_time};
+  send_packet(EVT_MENU, d, 3);
+}
+
+void set_state(uint8_t s) {
+  state = s;
+  state_time = millis();
+  send_packet(EVT_STATE, &s, 1);
+}
