@@ -965,3 +965,100 @@ void whack_update(unsigned long now, uint8_t sw) {
     }
   }
 }
+
+// ===== 화면 =====
+uint8_t whack_pixel(uint8_t q, uint8_t k) {
+  int idx = WHACK_START + WHACK_DIR * (q * 2 + k);
+  return (uint8_t)((idx % NUM_PIXELS + NUM_PIXELS) % NUM_PIXELS);
+}
+
+void fill_quad(uint8_t q, uint32_t c) {
+  ring.setPixelColor(whack_pixel(q, 0), c);
+  ring.setPixelColor(whack_pixel(q, 1), c);
+}
+
+void render_menu(unsigned long now) {
+  uint8_t phase = (now / 8) % 200;
+  uint8_t k = 40 + (phase < 100 ? phase : 200 - phase);
+  uint32_t c = mode == MODE_TIMING ? ring.Color(0, k / 3, k) : ring.Color(k, k / 3, 0);
+  for (uint8_t i = 0; i < NUM_PIXELS; i++)
+    ring.setPixelColor(i, c);
+  for (uint8_t i = 0; i < level; i++)
+    ring.setPixelColor((LEVEL_START + LEVEL_DIR * i + NUM_PIXELS) % NUM_PIXELS,
+                       ring.Color(200, 200, 200));
+}
+
+void render_countdown(unsigned long now) {
+  uint8_t n = 3 - (now - state_time) / 1000;
+  uint8_t count = (n * NUM_PIXELS + 2) / 3;
+  for (uint8_t i = 0; i < count && i < NUM_PIXELS; i++)
+    ring.setPixelColor(i, ring.Color(255, 160, 0));
+}
+
+void render_timing(unsigned long now) {
+  if (now < flash_until[0]) {
+    for (uint8_t i = 0; i < NUM_PIXELS; i++)
+      ring.setPixelColor(i, flash_color[0]);
+    return;
+  }
+  ring.setPixelColor(t_target, ring.Color(0, 180, 0));
+  ring.setPixelColor(t_pos,
+                     t_pos == t_target ? ring.Color(0, 255, 255) : ring.Color(255, 255, 255));
+}
+
+void render_whack(unsigned long now) {
+  for (uint8_t q = 0; q < 4; q++) {
+    uint32_t c;
+    if (now < flash_until[q])
+      c = flash_color[q];
+    else if (mole == q)
+      c = golden ? ((now / 80) % 2 ? ring.Color(255, 220, 40) : ring.Color(255, 255, 160))
+                 : ring.Color(255, 70, 0);
+    else
+      c = ring.Color(2, 2, 8);
+    fill_quad(q, c);
+  }
+}
+
+void render_result(unsigned long now) {
+  if (new_best) {
+    for (uint8_t i = 0; i < NUM_PIXELS; i++) {
+      uint16_t hue = i * (65536UL / NUM_PIXELS) + now * 64;
+      ring.setPixelColor(i, ring.gamma32(ring.ColorHSV(hue)));
+    }
+  } else {
+    uint8_t n = score / 20;
+    if (n > NUM_PIXELS)
+      n = NUM_PIXELS;
+    if (n == 0)
+      n = 1;
+    uint32_t c = mode == MODE_TIMING ? ring.Color(0, 80, 255) : ring.Color(255, 90, 0);
+    for (uint8_t i = 0; i < n; i++)
+      ring.setPixelColor(i, c);
+  }
+}
+
+void render(unsigned long now) {
+  if (state == ST_STANDBY)
+    return;
+  ring.setBrightness(bright_cur);
+  ring.clear();
+  switch (state) {
+  case ST_MENU:
+    render_menu(now);
+    break;
+  case ST_COUNTDOWN:
+    render_countdown(now);
+    break;
+  case ST_PLAYING:
+    if (mode == MODE_TIMING)
+      render_timing(now);
+    else
+      render_whack(now);
+    break;
+  case ST_RESULT:
+    render_result(now);
+    break;
+  }
+  ring.show();
+}
