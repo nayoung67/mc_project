@@ -53,3 +53,69 @@
 #define BTN_LV_DOWN 0x04 // D12: 레벨 내리기
 #define BTN_LV_UP 0x02   // D11: 레벨 올리기
 #define BTN_MODE 0x01    // D10: 모드 전환
+
+// ===== 프로토콜 =====
+#define STX 0x02
+#define ETX 0x03
+#define MAX_LEN 16
+
+enum {
+  CMD_PING = 0x01,
+  CMD_STATUS = 0x02,
+  CMD_START = 0x10,
+  CMD_STOP = 0x11,
+  CMD_LEVEL = 0x12,
+  CMD_GAMETIME = 0x13,
+  CMD_FAN = 0x14,
+  CMD_BRIGHT = 0x15,
+  CMD_POWER = 0x16,
+  CMD_HOLD = 0x17
+};
+enum {
+  RSP_ACK = 0x80,
+  RSP_NAK = 0x81,
+  RSP_SENSOR = 0xA0,
+  RSP_STATUS = 0xB0,
+  EVT_HIT = 0x90,
+  EVT_GAME = 0x91,
+  EVT_STATE = 0x92,
+  EVT_TICK = 0x93,
+  EVT_MENU = 0x94
+};
+enum { ERR_LEN = 1, ERR_PARAM = 2, ERR_STATE = 3, ERR_CMD = 4 };
+
+enum { ST_STANDBY, ST_MENU, ST_COUNTDOWN, ST_PLAYING, ST_RESULT };
+enum { MODE_TIMING = 1, MODE_WHACK = 2 };
+
+Adafruit_NeoPixel ring(NUM_PIXELS, PIN_NEO, NEO_GRBW + NEO_KHZ800); // RGB 링이면 NEO_GRB
+DHT dht(PIN_DHT, DHT22);
+
+// ===== 스위치 (PCINT0) =====
+volatile uint8_t sw_flags = 0;
+volatile uint8_t sw_prev = SW_MASK;
+unsigned long sw_edge[4];
+
+// ===== 상태 =====
+uint8_t state = ST_MENU;
+uint8_t mode = MODE_TIMING;
+uint8_t level = 1;
+uint8_t game_time = 30;
+uint16_t score = 0;
+uint16_t best[3] = {0, 0, 0};
+bool new_best = false;
+bool hold = false;
+unsigned long hold_time = 0;
+unsigned long state_time = 0;
+
+// ===== 센서·장치 =====
+float temp_c = NAN, hum = NAN;
+uint16_t pot = 0, pot_ref = 0, light = 0, dist_cm = 0xFFFF;
+uint8_t stop_count = 0, warn_count = 0;
+unsigned long last_warn = 0;
+unsigned long last_input = 0; // 마지막 버튼·PC 조작 시각 (60초 지나면 절전)
+uint8_t power_on = 1;
+uint8_t bright_auto = 1, bright_val = 60, bright_cur = 60;
+uint8_t fan_auto = 1, fan_manual = 0, fan_speed = 0;
+bool fan_hot = false;
+uint8_t gauge_angle = 255;
+unsigned long led_pulse_until = 0;
