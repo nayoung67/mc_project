@@ -46,7 +46,7 @@
 #define GAUGE_MAX 90
 
 // 초음파: 게임 중 이 거리(cm)보다 가까우면 게임 정지
-#define STOP_CM 1
+#define STOP_CM 20
 
 // 버튼 위치: 왼쪽부터 D13, D12, D11, D10 (비트 3, 2, 1, 0)
 #define BTN_START 0x08   // D13: 게임 시작
