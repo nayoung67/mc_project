@@ -270,3 +270,53 @@ void set_state(uint8_t s) {
   state_time = millis();
   send_packet(EVT_STATE, &s, 1);
 }
+
+// ===== 스위치 인터럽트 =====
+ISR(PCINT0_vect) {
+  uint8_t now = PINB & SW_MASK;
+  uint8_t changed = sw_prev ^ now;
+  uint8_t fell = sw_prev & ~now;
+  sw_prev = now;
+  unsigned long t = millis();
+  for (uint8_t i = 0; i < 4; i++) {
+    uint8_t bit = 1 << (i + 2);
+    if (changed & bit) {
+      if ((fell & bit) && t - sw_edge[i] >= 20)
+        sw_flags |= (1 << i);
+      sw_edge[i] = t;
+    }
+  }
+}
+
+void switch_init() {
+  DDRB &= ~SW_MASK;
+  PORTB |= SW_MASK;
+  sw_prev = PINB & SW_MASK;
+  PCICR |= (1 << PCIE0);
+  PCMSK0 |= SW_MASK;
+}
+
+uint8_t take_switches() {
+  noInterrupts();
+  uint8_t f = sw_flags;
+  sw_flags = 0;
+  interrupts();
+  return f;
+}
+
+// ===== ADC (레지스터 직접 제어) =====
+void adc_init() {
+  ADMUX = (1 << REFS0);
+  ADCSRA = (1 << ADEN) | (1 << ADPS2) | (1 << ADPS1) | (1 << ADPS0);
+}
+
+uint16_t adc_read(uint8_t ch) {
+  ADMUX = (ADMUX & 0xF0) | (ch & 0x0F);
+  ADCSRA |= (1 << ADSC);
+  while (ADCSRA & (1 << ADSC))
+    ;
+  uint8_t low = ADCL;
+  uint8_t high = ADCH;
+  return ((uint16_t)high << 8) | low;
+}
+
