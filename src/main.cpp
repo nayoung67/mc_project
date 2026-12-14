@@ -850,3 +850,118 @@ void countdown_update(unsigned long now) {
     PLAY(SND_COUNT);
   }
 }
+
+void flash_all(uint32_t c, unsigned long ms) {
+  unsigned long until = millis() + ms;
+  for (uint8_t q = 0; q < 4; q++) {
+    flash_color[q] = c;
+    flash_until[q] = until;
+  }
+}
+
+uint8_t zone_of_bit(uint8_t i) {
+  return 3 - i;
+} // 비트 3(D13) = 왼쪽 구역 0
+
+uint8_t first_button(uint8_t sw) {
+  for (int8_t i = 3; i >= 0; i--)
+    if (sw & (1 << i))
+      return zone_of_bit(i);
+  return 0;
+}
+
+void timing_update(unsigned long now, uint8_t sw) {
+  while (now - t_last >= t_step) {
+    t_last += t_step;
+    t_pos = (t_pos + 1) % NUM_PIXELS;
+  }
+  if (!sw)
+    return;
+
+  uint8_t btn = first_button(sw);
+  bool hit = (t_pos == t_target) || (t_pos == (t_target + 1) % NUM_PIXELS && now - t_last < 40);
+  if (hit) {
+    score += 10 * level;
+    t_step = t_step * 9 / 10;
+    if (t_step < 25)
+      t_step = 25;
+    t_target = (t_pos + random(5, 12)) % NUM_PIXELS;
+    flash_all(ring.Color(0, 255, 0), 120);
+    PLAY(SND_HIT);
+    send_hit(1, btn + 1);
+    gauge_set((uint32_t)(score > 300 ? 300 : score) * GAUGE_MAX / 300);
+  } else {
+    lives--;
+    flash_all(ring.Color(255, 0, 0), 200);
+    PLAY(SND_MISS);
+    send_hit(0, btn + 1);
+    send_tick(lives);
+    if (lives == 0)
+      game_over();
+  }
+}
+
+void whack_update(unsigned long now, uint8_t sw) {
+  long left = (long)(game_end - now);
+  if (left <= 0) {
+    remain_sec = 0;
+    send_tick(0);
+    game_over();
+    return;
+  }
+
+  uint8_t sec = (left + 999) / 1000;
+  if (sec != remain_sec) {
+    remain_sec = sec;
+    send_tick(sec);
+    if (sec <= 5)
+      PLAY(SND_TICK);
+  }
+  unsigned long total = game_time * 1000UL;
+  gauge_set((uint32_t)left * GAUGE_MAX / total);
+
+  if (mole < 0 && (long)(now - next_mole) >= 0) {
+    uint8_t m;
+    do {
+      m = random(4);
+    } while (m == last_mole);
+    mole = m;
+    last_mole = m;
+    golden = random(10) == 0;
+    unsigned long base = level == 1 ? 1100 : (level == 2 ? 850 : 650);
+    unsigned long elapsed = total - left;
+    mole_up = base - base * 3 / 10 * elapsed / total;
+    mole_time = now;
+  }
+
+  if (mole >= 0 && now - mole_time >= mole_up) {
+    mole = -1;
+    next_mole = now + random(150, 450);
+  }
+
+  for (uint8_t i = 0; i < 4; i++) {
+    if (!(sw & (1 << i)))
+      continue;
+    uint8_t z = zone_of_bit(i);
+    if (mole == z) {
+      unsigned long used = now - mole_time;
+      uint8_t bonus = used < mole_up ? (mole_up - used) * 10 / mole_up : 0;
+      score += (golden ? 30 : 10) + bonus;
+      flash_color[z] = ring.Color(0, 255, 0);
+      flash_until[z] = now + 150;
+      if (golden)
+        PLAY(SND_GOLD);
+      else
+        PLAY(SND_HIT);
+      send_hit(golden ? 2 : 1, z + 1);
+      mole = -1;
+      next_mole = now + random(150, 400);
+    } else {
+      score = score >= 5 ? score - 5 : 0;
+      flash_color[z] = ring.Color(255, 0, 0);
+      flash_until[z] = now + 200;
+      PLAY(SND_MISS);
+      send_hit(0, z + 1);
+    }
+  }
+}
