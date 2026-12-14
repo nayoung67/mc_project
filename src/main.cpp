@@ -441,3 +441,310 @@ void led_update(unsigned long now) {
     on = !on;
   digitalWrite(PIN_LED, on ? LOW : HIGH);
 }
+
+// ===== 상태 전환 =====
+void go_menu() {
+  stop_count = 0;
+  gauge_set(0);
+  set_state(ST_MENU);
+  send_menu();
+}
+
+void start_countdown() {
+  score = 0;
+  new_best = false;
+  cd_last = 255;
+  set_state(ST_COUNTDOWN);
+}
+
+void start_play() {
+  unsigned long now = millis();
+  score = 0;
+  for (uint8_t q = 0; q < 4; q++)
+    flash_until[q] = 0;
+  set_state(ST_PLAYING);
+  send_game(0);
+  if (mode == MODE_TIMING) {
+    lives = 3;
+    t_step = level == 1 ? 110 : (level == 2 ? 80 : 55);
+    t_pos = 0;
+    t_last = now;
+    t_target = random(6, NUM_PIXELS);
+    gauge_set(0);
+    send_tick(lives);
+  } else {
+    game_end = now + game_time * 1000UL;
+    remain_sec = game_time;
+    mole = -1;
+    last_mole = 255;
+    next_mole = now + 600;
+    gauge_set(GAUGE_MAX);
+    send_tick(remain_sec);
+  }
+  PLAY(SND_GO);
+}
+
+void game_over() {
+  new_best = score > best[mode];
+  if (new_best)
+    best[mode] = score;
+  if (new_best)
+    PLAY(SND_BEST);
+  else
+    PLAY(SND_OVER);
+  send_game(1);
+  set_state(ST_RESULT);
+}
+
+void abort_game() {
+  sound_stop();
+  new_best = false;
+  send_game(2);
+  go_menu();
+}
+
+void near_stop() {
+  stop_count = 0;
+  sound_stop();
+  new_best = false;
+  send_game(3);
+  go_menu();
+  PLAY(SND_STOP);
+}
+
+void enter_standby() {
+  if (state == ST_PLAYING || state == ST_COUNTDOWN)
+    abort_game();
+  sound_stop();
+  ring.clear();
+  ring.show();
+  power_on = 0;
+  fan_apply();
+  digitalWrite(PIN_STBY, LOW);
+  digitalWrite(PIN_RELAY, RELAY_OFF);
+  servo_stop();
+  set_state(ST_STANDBY);
+}
+
+void wake_up() {
+  digitalWrite(PIN_RELAY, RELAY_ON);
+  power_on = 1;
+  digitalWrite(PIN_STBY, HIGH);
+  fan_apply();
+  servo_start();
+  gauge_angle = 255;
+  last_input = millis();
+  PLAY(SND_WAKE);
+  go_menu();
+}
+
+// ===== 명령 처리 =====
+bool in_game() {
+  return state == ST_PLAYING || state == ST_COUNTDOWN;
+}
+
+void handle_packet(uint8_t cmd, const uint8_t* d, uint8_t len) {
+  led_pulse_until = millis() + 60;
+  last_input = millis();
+  switch (cmd) {
+  case CMD_PING:
+    if (len != 0) {
+      send_nak(cmd, ERR_LEN);
+      return;
+    }
+    send_ack(cmd);
+    break;
+
+  case CMD_STATUS:
+    if (len != 0) {
+      send_nak(cmd, ERR_LEN);
+      return;
+    }
+    send_status();
+    break;
+
+  case CMD_START:
+    if (len != 2) {
+      send_nak(cmd, ERR_LEN);
+      return;
+    }
+    if (d[0] < MODE_TIMING || d[0] > MODE_WHACK || d[1] < 1 || d[1] > 3) {
+      send_nak(cmd, ERR_PARAM);
+      return;
+    }
+    if (in_game()) {
+      send_nak(cmd, ERR_STATE);
+      return;
+    }
+    send_ack(cmd);
+    mode = d[0];
+    level = d[1];
+    if (state == ST_STANDBY)
+      wake_up();
+    else if (state == ST_RESULT)
+      go_menu();
+    else
+      send_menu();
+    start_countdown();
+    break;
+
+  case CMD_STOP:
+    if (len != 0) {
+      send_nak(cmd, ERR_LEN);
+      return;
+    }
+    if (!in_game()) {
+      send_nak(cmd, ERR_STATE);
+      return;
+    }
+    send_ack(cmd);
+    abort_game();
+    break;
+
+  case CMD_LEVEL:
+    if (len != 1) {
+      send_nak(cmd, ERR_LEN);
+      return;
+    }
+    if (d[0] < 1 || d[0] > 3) {
+      send_nak(cmd, ERR_PARAM);
+      return;
+    }
+    if (in_game()) {
+      send_nak(cmd, ERR_STATE);
+      return;
+    }
+    send_ack(cmd);
+    level = d[0];
+    send_menu();
+    break;
+
+  case CMD_GAMETIME:
+    if (len != 1) {
+      send_nak(cmd, ERR_LEN);
+      return;
+    }
+    if (d[0] < 10 || d[0] > 120) {
+      send_nak(cmd, ERR_PARAM);
+      return;
+    }
+    if (in_game()) {
+      send_nak(cmd, ERR_STATE);
+      return;
+    }
+    send_ack(cmd);
+    game_time = d[0];
+    send_menu();
+    break;
+
+  case CMD_FAN:
+    if (len != 2) {
+      send_nak(cmd, ERR_LEN);
+      return;
+    }
+    if (d[0] > 1) {
+      send_nak(cmd, ERR_PARAM);
+      return;
+    }
+    send_ack(cmd);
+    fan_auto = d[0] == 0;
+    if (!fan_auto)
+      fan_manual = d[1];
+    fan_apply();
+    break;
+
+  case CMD_BRIGHT:
+    if (len != 2) {
+      send_nak(cmd, ERR_LEN);
+      return;
+    }
+    if (d[0] > 1 || (d[0] == 1 && d[1] < 5)) {
+      send_nak(cmd, ERR_PARAM);
+      return;
+    }
+    send_ack(cmd);
+    bright_auto = d[0] == 0;
+    if (!bright_auto)
+      bright_val = d[1];
+    update_brightness();
+    break;
+
+  case CMD_HOLD:
+    if (len != 1) {
+      send_nak(cmd, ERR_LEN);
+      return;
+    }
+    if (d[0] > 1) {
+      send_nak(cmd, ERR_PARAM);
+      return;
+    }
+    send_ack(cmd);
+    hold = d[0] == 1;
+    hold_time = millis();
+    break;
+
+  case CMD_POWER:
+    if (len != 1) {
+      send_nak(cmd, ERR_LEN);
+      return;
+    }
+    if (d[0] > 1) {
+      send_nak(cmd, ERR_PARAM);
+      return;
+    }
+    send_ack(cmd);
+    if (d[0] == 0 && state != ST_STANDBY)
+      enter_standby();
+    else if (d[0] == 1 && state == ST_STANDBY)
+      wake_up();
+    break;
+
+  default:
+    send_nak(cmd, ERR_CMD);
+    break;
+  }
+}
+
+// ===== 패킷 수신 (상태기계) =====
+enum { P_STX, P_CMD, P_LEN, P_DATA, P_ETX };
+uint8_t p_state = P_STX, p_cmd, p_len, p_idx;
+uint8_t p_buf[MAX_LEN];
+unsigned long p_time;
+
+void serial_update() {
+  while (Serial.available()) {
+    uint8_t c = Serial.read();
+    p_time = millis();
+    switch (p_state) {
+    case P_STX:
+      if (c == STX)
+        p_state = P_CMD;
+      break;
+    case P_CMD:
+      p_cmd = c;
+      p_state = P_LEN;
+      break;
+    case P_LEN:
+      if (c > MAX_LEN) {
+        p_state = P_STX;
+        break;
+      }
+      p_len = c;
+      p_idx = 0;
+      p_state = p_len ? P_DATA : P_ETX;
+      break;
+    case P_DATA:
+      p_buf[p_idx++] = c;
+      if (p_idx >= p_len)
+        p_state = P_ETX;
+      break;
+    case P_ETX:
+      if (c == ETX)
+        handle_packet(p_cmd, p_buf, p_len);
+      p_state = P_STX;
+      break;
+    }
+  }
+  if (p_state != P_STX && millis() - p_time > 100)
+    p_state = P_STX;
+}
