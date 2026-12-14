@@ -37,8 +37,8 @@
 #define LEVEL_DIR -1
 
 // 조도 → 링 밝기
-#define LIGHT_DARK 150   // 이 값 이하면 최소 밝기
-#define LIGHT_BRIGHT 850 // 이 값 이상이면 최대 밝기
+#define LIGHT_DARK 200  // 이 값 이하면 최소 밝기
+#define LIGHT_BRIGHT 900 // 이 값 이상이면 최대 밝기
 #define BRIGHT_MIN 3
 #define BRIGHT_MAX 80 // 링 최대 밝기 (너무 밝으면 더 낮추기)
 
