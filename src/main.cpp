@@ -1062,3 +1062,93 @@ void render(unsigned long now) {
   }
   ring.show();
 }
+
+// ===== setup / loop =====
+void setup() {
+  Serial.begin(115200);
+
+  digitalWrite(PIN_RELAY, RELAY_ON);
+  pinMode(PIN_RELAY, OUTPUT);
+  digitalWrite(PIN_LED, HIGH);
+  pinMode(PIN_LED, OUTPUT);
+
+  digitalWrite(PIN_AIN1, LOW);
+  digitalWrite(PIN_AIN2, LOW);
+  pinMode(PIN_AIN1, OUTPUT);
+  pinMode(PIN_AIN2, OUTPUT);
+  pinMode(PIN_PWMA, OUTPUT);
+  analogWrite(PIN_PWMA, 0);
+  pinMode(PIN_STBY, OUTPUT);
+  digitalWrite(PIN_STBY, HIGH);
+
+  pinMode(PIN_TRIG, OUTPUT);
+  pinMode(PIN_ECHO, INPUT);
+
+  adc_init();
+  switch_init();
+
+  ring.begin();
+  ring.setBrightness(bright_cur);
+  ring.clear();
+  ring.show();
+
+  servo_init();
+  gauge_set(0);
+
+  dht.begin();
+
+  pot = adc_read(ADC_POT);
+  pot_ref = pot;
+  light = adc_read(ADC_CDS);
+  update_brightness();
+  mode = pot < 512 ? MODE_TIMING : MODE_WHACK;
+  randomSeed(((uint32_t)light << 10) ^ pot ^ micros());
+
+  last_input = millis();
+  PLAY(SND_WAKE);
+  go_menu();
+}
+
+void loop() {
+  static unsigned long last_frame = 0;
+  unsigned long now = millis();
+
+  serial_update();
+  sensors_update(now);
+
+  uint8_t sw = take_switches();
+  if (sw)
+    last_input = now;
+  if (hold && now - hold_time > HOLD_MS)
+    hold = false;
+
+  switch (state) {
+  case ST_STANDBY:
+    standby_update(sw);
+    break;
+  case ST_MENU:
+    menu_update(now, sw);
+    break;
+  case ST_COUNTDOWN:
+    countdown_update(now);
+    break;
+  case ST_PLAYING:
+    if (mode == MODE_TIMING)
+      timing_update(now, sw);
+    else
+      whack_update(now, sw);
+    break;
+  case ST_RESULT:
+    if (!hold && now - state_time >= 3500)
+      go_menu();
+    break;
+  }
+
+  sound_update();
+
+  if (now - last_frame >= 20) {
+    last_frame = now;
+    render(now);
+    led_update(now);
+  }
+}
