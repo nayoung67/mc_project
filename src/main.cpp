@@ -119,3 +119,16 @@ uint8_t fan_auto = 1, fan_manual = 0, fan_speed = 0;
 bool fan_hot = false;
 uint8_t gauge_angle = 255;
 unsigned long led_pulse_until = 0;
+
+// ===== 게임 변수 =====
+uint8_t cd_last;
+uint8_t lives, t_pos, t_target;
+uint16_t t_step;
+unsigned long t_last;
+int8_t mole = -1;
+uint8_t last_mole = 255;
+bool golden = false;
+unsigned long mole_time, mole_up, next_mole, game_end;
+uint8_t remain_sec;
+uint32_t flash_color[4];
+unsigned long flash_until[4];
