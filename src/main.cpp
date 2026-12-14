@@ -748,3 +748,105 @@ void serial_update() {
   if (p_state != P_STX && millis() - p_time > 100)
     p_state = P_STX;
 }
+
+// ===== 센서 주기 측정 =====
+void sensors_update(unsigned long now) {
+  static unsigned long t_adc = 0, t_dist = 0, t_dht = 0;
+
+  if (now - t_adc >= 100) {
+    t_adc = now;
+    pot = adc_read(ADC_POT);
+    light = adc_read(ADC_CDS);
+    update_brightness();
+  }
+
+  if (state == ST_STANDBY)
+    return; // 절전 중에는 초음파·온습도 측정과 전송을 멈춤
+
+  // 초음파는 접근 경고용: 게임 중 너무 가까우면 게임 정지 + 경고음
+  if (now - t_dist >= 150) {
+    t_dist = now;
+    if (in_game()) {
+      dist_cm = read_distance(6000);
+      if (dist_cm < STOP_CM) {
+        if (++stop_count >= 2)
+          near_stop();
+      } else {
+        stop_count = 0;
+      }
+    } else {
+      dist_cm = read_distance(25000);
+      if (dist_cm < STOP_CM) {
+        if (++warn_count >= 2 && now - last_warn >= 1000) {
+          last_warn = now;
+          PLAY(SND_STOP);
+        }
+      } else {
+        warn_count = 0;
+      }
+    }
+  }
+
+  if (now - t_dht >= 2000) {
+    t_dht = now;
+    temp_c = dht.readTemperature();
+    hum = dht.readHumidity();
+    fan_apply();
+    send_sensor();
+  }
+}
+
+// ===== 상태별 동작 =====
+void standby_update(uint8_t sw) {
+  if (sw)
+    wake_up(); // 절전 해제는 버튼 또는 PC 명령으로만
+}
+
+void menu_update(unsigned long now, uint8_t sw) {
+  int diff = (int)pot - (int)pot_ref;
+  if (diff > 60 || diff < -60) {
+    pot_ref = pot;
+    uint8_t m = pot < 512 ? MODE_TIMING : MODE_WHACK;
+    if (m != mode) {
+      mode = m;
+      PLAY(SND_SELECT);
+      send_menu();
+    }
+  }
+  if ((sw & BTN_LV_DOWN) && level > 1) {
+    level--;
+    PLAY(SND_SELECT);
+    send_menu();
+  }
+  if ((sw & BTN_LV_UP) && level < 3) {
+    level++;
+    PLAY(SND_SELECT);
+    send_menu();
+  }
+  if (sw & BTN_MODE) {
+    mode = mode == MODE_TIMING ? MODE_WHACK : MODE_TIMING;
+    PLAY(SND_SELECT);
+    send_menu();
+  }
+
+  if (hold)
+    return;
+  if (sw & BTN_START) {
+    start_countdown();
+    return;
+  }
+  if (now - last_input > STANDBY_MS)
+    enter_standby();
+}
+
+void countdown_update(unsigned long now) {
+  uint8_t sec = (now - state_time) / 1000;
+  if (sec >= 3) {
+    start_play();
+    return;
+  }
+  if (sec != cd_last) {
+    cd_last = sec;
+    PLAY(SND_COUNT);
+  }
+}
