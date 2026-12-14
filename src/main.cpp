@@ -320,3 +320,124 @@ uint16_t adc_read(uint8_t ch) {
   return ((uint16_t)high << 8) | low;
 }
 
+// ===== 초음파 =====
+uint16_t read_distance(unsigned long timeout) {
+  digitalWrite(PIN_TRIG, LOW);
+  delayMicroseconds(2);
+  digitalWrite(PIN_TRIG, HIGH);
+  delayMicroseconds(10);
+  digitalWrite(PIN_TRIG, LOW);
+  unsigned long t = pulseIn(PIN_ECHO, HIGH, timeout);
+  if (t == 0)
+    return 0xFFFF;
+  return t / 58;
+}
+
+// ===== 팬 (TB6612) =====
+uint8_t fan_auto_speed() {
+  if (isnan(temp_c))
+    return 0;
+  if (!fan_hot && temp_c >= 27.0)
+    fan_hot = true;
+  else if (fan_hot && temp_c < 26.0)
+    fan_hot = false;
+  if (!fan_hot)
+    return 0;
+  float x = (temp_c - 26.0) / 6.0;
+  if (x < 0)
+    x = 0;
+  if (x > 1)
+    x = 1;
+  return 120 + (uint8_t)(x * 135);
+}
+
+void fan_apply() {
+  uint8_t s;
+  if (!power_on)
+    s = 0;
+  else if (fan_auto)
+    s = fan_auto_speed();
+  else
+    s = fan_manual;
+  if (s == 0) {
+    digitalWrite(PIN_AIN1, LOW);
+    digitalWrite(PIN_AIN2, LOW);
+    analogWrite(PIN_PWMA, 0);
+  } else {
+    digitalWrite(PIN_AIN1, HIGH);
+    digitalWrite(PIN_AIN2, LOW);
+    analogWrite(PIN_PWMA, s);
+  }
+  fan_speed = s;
+}
+
+// ===== 서보 (Timer1 Fast PWM, 모드 14, D9 = OC1A) =====
+// 16MHz / 8 = 2MHz → 1틱 0.5us, ICR1 = 39999 → 20ms(50Hz)
+// 0도 = 0.5ms = 1000틱, 180도 = 2.4ms = 4800틱
+void servo_init() {
+  DDRB |= (1 << PB1);
+  TCCR1A = (1 << COM1A1) | (1 << WGM11);
+  TCCR1B = (1 << WGM13) | (1 << WGM12) | (1 << CS11);
+  ICR1 = 39999;
+  OCR1A = 999;
+}
+
+void servo_write(uint8_t angle) {
+  OCR1A = 999 + (uint32_t)angle * 3800 / 180;
+}
+
+void servo_start() {
+  TCCR1A |= (1 << COM1A1);
+}
+
+void servo_stop() {
+  TCCR1A &= ~(1 << COM1A1);
+  PORTB &= ~(1 << PB1);
+}
+
+// ===== 밝기·서보·LED =====
+void update_brightness() {
+  if (!bright_auto) {
+    bright_cur = bright_val;
+    return;
+  }
+  uint16_t l = light < LIGHT_DARK ? LIGHT_DARK : (light > LIGHT_BRIGHT ? LIGHT_BRIGHT : light);
+  int target = BRIGHT_MIN +
+               (int32_t)(l - LIGHT_DARK) * (BRIGHT_MAX - BRIGHT_MIN) / (LIGHT_BRIGHT - LIGHT_DARK);
+  int d = target - bright_cur;
+  if (d > 0)
+    bright_cur += (d + 1) / 2;
+  else if (d < 0)
+    bright_cur += (d - 1) / 2;
+}
+
+void gauge_set(uint8_t a) {
+  if (a > GAUGE_MAX)
+    a = GAUGE_MAX;
+  if (a == gauge_angle)
+    return;
+  gauge_angle = a;
+  if (power_on)
+    servo_write(a);
+}
+
+void led_update(unsigned long now) {
+  bool on;
+  switch (state) {
+  case ST_STANDBY:
+    on = false;
+    break;
+  case ST_MENU:
+    on = (now / 500) % 2;
+    break;
+  case ST_COUNTDOWN:
+    on = (now / 100) % 2;
+    break;
+  default:
+    on = true;
+    break;
+  }
+  if (now < led_pulse_until)
+    on = !on;
+  digitalWrite(PIN_LED, on ? LOW : HIGH);
+}
